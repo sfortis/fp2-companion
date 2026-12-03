@@ -937,6 +937,41 @@ async def test_an_fp2_paired_after_setup_is_served_without_a_reload(
     assert hass.states.get("select.presence_sensor_fp2_e5f6_sensitivity") is not None
 
 
+class ChildDevice:
+    """A child device of Home Assistant 2026.12, such as one outlet of a
+    HomeKit power strip. It has no model: reading one fails here, as it
+    will in Home Assistant from 2027.9."""
+
+    def __init__(self, device_id: str, config_entry_id: str) -> None:
+        self.id = device_id
+        self.config_entry_id = config_entry_id
+        self.parent_device_id = "parent"
+
+    def __getattr__(self, name: str):
+        raise AttributeError(name)
+
+
+async def test_a_child_device_is_never_read_as_an_fp2(
+        hass, entry, monkeypatch) -> None:
+    homekit_entry = hass.config_entries.async_entries("homekit_controller")[0]
+    child = ChildDevice("child-1", homekit_entry.entry_id)
+    registry = dr.async_get(hass)
+    entries_for = dr.async_entries_for_config_entry
+    monkeypatch.setattr(
+        dr, "async_entries_for_config_entry",
+        lambda reg, entry_id: [*entries_for(reg, entry_id), child])
+    get = registry.async_get
+    monkeypatch.setattr(
+        registry, "async_get",
+        lambda device_id: child if device_id == child.id else get(device_id))
+
+    assert [row["serial"] for row in entry.runtime_data._find_devices()] == [SERIAL]
+    hass.bus.async_fire(dr.EVENT_DEVICE_REGISTRY_UPDATED,
+                        {"action": "create", "device_id": child.id})
+    await hass.async_block_till_done()
+    assert entry.runtime_data._rescan is None
+
+
 async def test_only_a_device_no_longer_served_can_be_removed(
         hass, entry) -> None:
     devices = dr.async_get(hass)
