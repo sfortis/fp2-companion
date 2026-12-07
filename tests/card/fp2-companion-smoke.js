@@ -1183,7 +1183,8 @@ async function refusalChecks() {
 function fakeConnection(reject = false) {
   const conn = { subs: [], unsubs: 0, log: [] };
   conn.subscribeMessage = (cb, msg) => {
-    if (reject) return Promise.reject(new Error('Unauthorized'));
+    if (reject) return Promise.reject(typeof reject === 'object' ? reject
+      : Object.assign(new Error('Unauthorized'), { code: 'unauthorized' }));
     conn.subs.push({ cb, msg });
     conn.log.push({ device: msg.device, on: true });
     return Promise.resolve(() => {
@@ -1271,24 +1272,48 @@ async function liveChecks() {
     const { root, leases } = mount(undefined, conn);
     await Promise.resolve();
     await Promise.resolve();
-    eq(root.querySelector('.livebar').textContent, 'Live view needs an admin user',
+    eq(root.querySelector('.livebar').textContent, 'Live view is not shared with this user',
       'a user the integration refuses is told so');
     eq(leases.length, 0, 'and holds no lease');
   }
   {
-    /* Home Assistant names a user who is not an admin, so the card says so
-     * at once and never subscribes. */
+    /* A normal user authorized by the integration gets the same live map. */
     const conn = fakeConnection();
     const card = new Card();
     card.setConfig({ type: 'custom:fp2-companion-card' });
-    card.hass = { states: states(), connection: conn, user: { is_admin: false },
-      callService: () => {} };
+    card.hass = { states: states(), connection: conn, user: { is_admin: false }, callService: () => {} };
     document.body.appendChild(card);
     await Promise.resolve();
-    eq(conn.subs.length, 0, 'a user who is not an admin is not subscribed');
-    eq(card.shadowRoot.querySelector('.livebar').textContent, 'Live view needs an admin user',
-      'and is told why at once');
+    eq(conn.subs.length, 1, 'a shared reader subscribes without administrator rights');
+    conn.send({ state: 'live', targets: [{ id: 1, type: 0, col: 7, row: 10 }] });
+    eq(card.shadowRoot.querySelectorAll('.map .live circle.person').length, 1, 'a shared reader sees a person');
+    conn.send({ state: 'unauthorized', targets: [] });
+    eq(card.shadowRoot.querySelectorAll('.map .live circle.person').length, 0, 'revoking access removes positions at once');
+    eq(card.shadowRoot.querySelector('.livebar').textContent, 'Live view is not shared with this user', 'and explains the revoked access');
+    eq(conn.log.at(-1).on, false, 'revoking access releases the subscription');
+    ok(!card._liveRetry, 'a revoked reader is not retried');
     card.remove();
+  }
+  {
+    const conn = fakeConnection(true);
+    const card = new Card();
+    card.setConfig({ type: 'custom:fp2-companion-card' });
+    card.hass = { states: states(), connection: conn, user: { is_admin: false }, callService: () => {} };
+    document.body.appendChild(card);
+    await Promise.resolve();await Promise.resolve();
+    eq(conn.subs.length, 0, 'an unshared normal user holds no lease');
+    eq(card.shadowRoot.querySelector('.livebar').textContent, 'Live view is not shared with this user', 'and sees the permission message');
+    ok(!card._liveRetry, 'permission denial does not loop');
+    card.remove();
+  }
+  {
+    const card = new Card();
+    card.setConfig({ type: 'custom:fp2-companion-card' });
+    card.hass = { states: states(), connection: fakeConnection({ code: 'connection_lost' }), user: { is_admin: false }, callService: () => {} };
+    document.body.appendChild(card);
+    await Promise.resolve();await Promise.resolve();
+    eq(card.shadowRoot.querySelector('.livebar').textContent, 'Reconnecting the live view', 'a shared reader also retries transient connection errors');
+    ok(card._liveRetry, 'transient failure schedules a retry');card.remove();
   }
   {
     /* Refused to an admin, the subscription failed for another reason (a
@@ -1296,7 +1321,7 @@ async function liveChecks() {
      * and a retry. */
     const card = new Card();
     card.setConfig({ type: 'custom:fp2-companion-card' });
-    card.hass = { states: states(), connection: fakeConnection(true),
+    card.hass = { states: states(), connection: fakeConnection({ code: 'connection_lost' }),
       user: { is_admin: true }, callService: () => {} };
     document.body.appendChild(card);
     await Promise.resolve();

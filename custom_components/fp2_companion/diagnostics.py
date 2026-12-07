@@ -29,6 +29,7 @@ TO_REDACT = {
     "name",
     "token",
     "user_id",
+    "live_viewer_user_ids",
     "phone_id",
     "appid",
     "appkey",

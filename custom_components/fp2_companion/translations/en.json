@@ -71,7 +71,8 @@
           "backups_keep": "Zone backups to keep per device",
           "token_check_time": "Token refresh schedule",
           "app_identities": "Custom Aqara app credentials",
-          "clear_app_identities": "Delete saved credentials"
+          "clear_app_identities": "Delete saved credentials",
+          "live_viewer_user_ids": "Live view: allowed users"
         },
         "data_description": {
           "devices": "For FP2s that aren't paired through HomeKit. One serial per field, like 54EF44A1B2C3.",
@@ -79,7 +80,8 @@
           "backups_keep": "A backup is saved when the zones change and before every zone write. Older ones are deleted.",
           "token_check_time": "The Aqara token is checked every day at this time and refreshed if it expires within 3 days.",
           "app_identities": "Optional, as app_id:app_key. Saved credentials aren't shown. Leave this empty to keep them, or enter new ones to replace them.",
-          "clear_app_identities": "Removes all saved app credentials."
+          "clear_app_identities": "Removes all saved app credentials.",
+          "live_viewer_user_ids": "Selected users may read live positions without administrator rights. Zone editing and backup access still require an administrator. Leave empty for administrators only."
         }
       }
     },

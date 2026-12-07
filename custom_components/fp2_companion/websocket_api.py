@@ -2,9 +2,9 @@
 
 Up to version 1.4.x the card sent its commands with the `mqtt.publish` action,
 which every Home Assistant user may call, and read the live positions with
-an MQTT subscription. Every command here requires an admin user: a zone
-write or a restore changes the FP2. The sign-in is the config flow's
-(decision 28).
+an MQTT subscription. Zone and backup commands require an admin user.
+Live positions additionally allow explicitly selected reader IDs. The
+sign-in is the config flow's (decision 28).
 
 A command is queued on the app's worker and answered at once; what it came
 to shows on the device's cloud status sensor, as before. A backup preview is
@@ -23,7 +23,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import DOMAIN
+from .const import CONF_LIVE_VIEWER_USER_IDS, DOMAIN
 from .zone_model import read_backup
 
 if TYPE_CHECKING:
@@ -63,6 +63,7 @@ def async_setup(hass: HomeAssistant) -> None:
         ws_backup_preview,
         ws_backup_restore,
         ws_live_subscribe,
+        ws_live_access,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -184,7 +185,37 @@ def ws_backup_restore(
         connection.send_result(msg["id"])
 
 
-@websocket_api.require_admin
+def _may_view_live(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection
+) -> bool:
+    """Only administrators and explicitly selected, active user IDs may read positions."""
+    user = connection.user
+    if user is None or not user.is_active:
+        return False
+    if user.is_admin:
+        return True
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    return bool(
+        entries
+        and user.id in entries[0].options.get(CONF_LIVE_VIEWER_USER_IDS, [])
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "fp2_companion/live/access", vol.Required("device"): DEVICE}
+)
+@callback
+def ws_live_access(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Report the caller's own read permission; never expose other users or IDs."""
+    if not _may_view_live(hass, connection):
+        connection.send_result(msg["id"], {"allowed": False})
+        return
+    if _device(hass, connection, msg) is not None:
+        connection.send_result(msg["id"], {"allowed": True})
+
+
 @websocket_api.websocket_command(
     {vol.Required("type"): "fp2_companion/live/subscribe", vol.Required("device"): DEVICE}
 )
@@ -195,19 +226,35 @@ def ws_live_subscribe(
     """The live positions of one FP2, for as long as the subscription is
     open. The subscription is the card's lease: the FP2 streams positions
     only while one is open (live_track.py)."""
+    if not _may_view_live(hass, connection):
+        connection.send_error(
+            msg["id"], "unauthorized", "Live positions are not shared with this user"
+        )
+        return
     found = _device(hass, connection, msg)
     if found is None:
         return
     app, device = found
     msg_id = msg["id"]
     client = f"ws-{id(connection):x}-{msg_id}"
+    closed = False
 
     @callback
     def forward(message: dict[str, Any]) -> None:
+        if closed:
+            return
+        if not _may_view_live(hass, connection):
+            revoke()
+            return
         connection.send_message(websocket_api.event_message(msg_id, message))
 
     @callback
     def renew(_now: Any) -> None:
+        if closed:
+            return
+        if not _may_view_live(hass, connection):
+            revoke()
+            return
         app.submit(device.track, client, True)
 
     remove_listener = app.async_listen_live(device.key, forward)
@@ -216,9 +263,21 @@ def ws_live_subscribe(
 
     @callback
     def unsubscribe() -> None:
+        nonlocal closed
+        if closed:
+            return
+        closed = True
         remove_listener()
         cancel_renew()
         app.submit(device.track, client, False)
+
+    @callback
+    def revoke() -> None:
+        connection.send_message(
+            websocket_api.event_message(msg_id, {"state": "unauthorized", "targets": []})
+        )
+        unsubscribe()
+        connection.subscriptions.pop(msg_id, None)
 
     connection.subscriptions[msg_id] = unsubscribe
     connection.send_result(msg_id)

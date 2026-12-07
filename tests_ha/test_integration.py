@@ -594,6 +594,91 @@ async def test_a_user_who_is_not_an_admin_is_refused(
         assert reply["error"]["code"] == "unauthorized", message
 
 
+async def test_live_access_reports_only_the_callers_permission(
+        hass, entry, hass_ws_client, hass_read_only_access_token) -> None:
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    await reader.send_json_auto_id({"type": "fp2_companion/live/access", "device": KEY})
+    assert (await reader.receive_json())["result"] == {"allowed": False}
+    admin = await hass_ws_client(hass)
+    await admin.send_json_auto_id({"type": "fp2_companion/live/access", "device": KEY})
+    assert (await admin.receive_json())["result"] == {"allowed": True}
+
+
+async def _share_live(hass, entry, user) -> None:
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "live_viewer_user_ids": [user.id]})
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
+    await wait_for_worker(hass, entry)
+
+
+async def test_options_select_live_readers_by_stable_user_id(
+        hass, entry, hass_read_only_user) -> None:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"].schema
+    field = next(key for key in schema if key == "live_viewer_user_ids")
+    choices = schema[field].config["options"]
+    assert {"value": hass_read_only_user.id, "label": hass_read_only_user.name} in choices
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"live_viewer_user_ids": [hass_read_only_user.id]})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["live_viewer_user_ids"] == [hass_read_only_user.id]
+    await hass.async_block_till_done()
+
+
+async def test_a_shared_reader_gets_positions_but_no_zone_or_backup_access(
+        hass, entry, hass_ws_client, hass_read_only_user,
+        hass_read_only_access_token) -> None:
+    await _share_live(hass, entry, hass_read_only_user)
+    app = entry.runtime_data
+    # Inject deterministic positions below without starting a real cloud stream.
+    app.devices[KEY].track = lambda client, on: None
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": "fp2_companion/live/access", "device": KEY})
+    assert (await client.receive_json())["result"] == {"allowed": True}
+    await client.send_json_auto_id({"type": "fp2_companion/live/subscribe", "device": KEY})
+    reply = await client.receive_json()
+    assert reply["success"]
+    subscription = reply["id"]
+    await hass.async_add_executor_job(app.live, KEY, {"state": "live", "targets": []})
+    assert (await client.receive_json())["event"] == {"state": "live", "targets": []}
+    for message in (
+            {"type": "fp2_companion/zone/set", "device": KEY, "zone": {"name": "Test"}},
+            {"type": "fp2_companion/zone/delete", "device": KEY, "range_id": 1},
+            {"type": "fp2_companion/backup/preview", "device": KEY, "name": "x"},
+            {"type": "fp2_companion/backup/restore", "device": KEY, "name": "x"}):
+        await client.send_json_auto_id(message)
+        assert (await client.receive_json())["error"]["code"] == "unauthorized", message
+    await client.send_json_auto_id({"type": "unsubscribe_events", "subscription": subscription})
+    assert (await client.receive_json())["success"]
+
+
+@pytest.mark.parametrize("trigger", ["push", "renewal"])
+async def test_live_subscriptions_release_the_lease_when_access_is_revoked(
+        hass, entry, hass_ws_client, hass_read_only_user,
+        hass_read_only_access_token, monkeypatch, trigger) -> None:
+    from custom_components.fp2_companion import websocket_api as api
+
+    await _share_live(hass, entry, hass_read_only_user)
+    app = entry.runtime_data
+    leases = []
+    app.devices[KEY].track = lambda client, on: leases.append(on)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": "fp2_companion/live/subscribe", "device": KEY})
+    reply = await client.receive_json()
+    assert reply["success"]
+    await wait_for_worker(hass, entry)
+    assert leases == [True]
+    monkeypatch.setattr(api, "_may_view_live", lambda *_: False)
+    if trigger == "push":
+        await hass.async_add_executor_job(app.live, KEY, {"state": "live", "targets": []})
+    else:
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+    await wait_for_worker(hass, entry)
+    assert (await client.receive_json())["event"] == {"state": "unauthorized", "targets": []}
+    assert leases == [True, False]
+
+
 async def test_the_live_view_holds_a_lease_while_it_is_open(
         hass, entry, hass_ws_client) -> None:
     app = entry.runtime_data
@@ -904,7 +989,8 @@ async def test_diagnostics_leave_out_the_account_and_the_serials(
     hass.config_entries.async_update_entry(
         entry, data={"account": "a@example.com", "country": "GR"},
         options={"app_identities": ["id:key"], "devices": ["54EF44D4E5F6"],
-                 "exclude": ["54EF44D4E5F6"]})
+                 "exclude": ["54EF44D4E5F6"],
+                 "live_viewer_user_ids": ["private-viewer-user-id"]})
     # The update reloads the entry, and the app looks for the FP2s 5 s on.
     await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
@@ -914,7 +1000,7 @@ async def test_diagnostics_leave_out_the_account_and_the_serials(
     diag = await async_get_config_entry_diagnostics(hass, entry)
     text = json.dumps(diag)
     for secret in ("a@example.com", "id:key", "54ef44a1b2c3", "54ef44d4e5f6",
-                   "j.walker", "living room", ".storage"):
+                   "j.walker", "living room", ".storage", "private-viewer-user-id"):
         assert secret not in text.lower(), secret
     assert diag["devices"][0]["status_detail"] in (None, {"code": None})
     assert diag["entry"]["data"]["country"] == "GR"

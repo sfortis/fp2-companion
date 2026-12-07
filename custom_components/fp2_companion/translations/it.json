@@ -71,7 +71,8 @@
           "backups_keep": "Backup delle zone da conservare per dispositivo",
           "token_check_time": "Orario di rinnovo del token",
           "app_identities": "Credenziali personalizzate dell'app Aqara",
-          "clear_app_identities": "Elimina le credenziali salvate"
+          "clear_app_identities": "Elimina le credenziali salvate",
+          "live_viewer_user_ids": "Vista dal vivo: utenti autorizzati"
         },
         "data_description": {
           "devices": "Per gli FP2 non abbinati tramite HomeKit. Un numero di serie per campo, come 54EF44A1B2C3.",
@@ -79,7 +80,8 @@
           "backups_keep": "Un backup viene salvato quando le zone cambiano e prima di ogni scrittura delle zone. I più vecchi vengono eliminati.",
           "token_check_time": "Il token Aqara viene controllato ogni giorno a quest'ora e rinnovato se scade entro 3 giorni.",
           "app_identities": "Facoltativo, nella forma app_id:app_key. Le credenziali salvate non vengono mostrate. Lascia vuoto per tenerle, oppure inseriscine di nuove per sostituirle.",
-          "clear_app_identities": "Rimuove tutte le credenziali dell'app salvate."
+          "clear_app_identities": "Rimuove tutte le credenziali dell'app salvate.",
+          "live_viewer_user_ids": "Gli utenti selezionati possono leggere le posizioni dal vivo senza diritti di amministratore. La modifica delle zone e l’accesso ai backup richiedono comunque un amministratore. Lascia vuoto per consentire solo agli amministratori."
         }
       }
     },

@@ -135,7 +135,7 @@ const DEFAULTS = {
       stopped: 'Live view stopped',
       no_session: 'Live view needs a sign-in',
       refused: 'No live view on this account',
-      not_admin: 'Live view needs an admin user',
+      not_admin: 'Live view is not shared with this user',
     },
     interference: 'Interference',
     detection: 'Detection',
@@ -266,7 +266,7 @@ const TRANSLATIONS = {
       stopped: 'Vista dal vivo ferma',
       no_session: "La vista dal vivo richiede l'accesso",
       refused: 'Nessuna vista dal vivo su questo account',
-      not_admin: 'La vista dal vivo richiede un utente amministratore',
+      not_admin: 'La vista dal vivo non è condivisa con questo utente',
     },
     interference: 'Interferenza',
     detection: 'Rilevamento',
@@ -858,7 +858,7 @@ class Fp2CompanionCard extends HTMLElement {
     this._liveStale = null;
     this._liveMsg = null;
     this._liveAt = 0;
-    this._liveNotAdmin = false;
+    this._liveDenied = false;
     this._liveFailed = false;
     this._liveRetry = null;
     this._liveLayer = null;
@@ -898,6 +898,7 @@ class Fp2CompanionCard extends HTMLElement {
     if (this._liveRetry) clearTimeout(this._liveRetry);
     this._liveRetry = null;
     this._liveFailed = false;
+    this._liveDenied = false;
     this._liveSync();
   }
 
@@ -1161,13 +1162,11 @@ class Fp2CompanionCard extends HTMLElement {
   _liveSync() {
     const signedIn = Boolean(this._hub && this._hub.attributes
       && this._hub.attributes.signed_in);
-    /* Home Assistant says who is looking, so a user who is not an admin is
-     * told at once and never subscribes. */
-    const user = this._hass && this._hass.user;
-    if (user && user.is_admin === false) this._liveNotAdmin = true;
+    /* The integration authorizes administrators and explicitly shared readers.
+     * Do not infer this permission from the global administrator flag. */
     const wanted = this._connected && this._hass && this._device && signedIn
       && document.visibilityState !== 'hidden' && this._inView
-      && this._pane === 'zones' && this._preview === null && !this._liveNotAdmin
+      && this._pane === 'zones' && this._preview === null && !this._liveDenied
       && !this._liveFailed
       ? this._device.key : null;
     if (wanted === this._liveKey) return;
@@ -1180,7 +1179,7 @@ class Fp2CompanionCard extends HTMLElement {
     this._liveMsg = null;
     this._liveAt = 0;
     /* The positions are not an entity: the integration sends them to the
-     * cards that subscribe, which only an admin user may do. The open
+     * cards that subscribe, after checking their live-view permission. The open
      * subscription is the lease that keeps the FP2 streaming. */
     const conn = this._hass.connection;
     if (conn && conn.subscribeMessage) {
@@ -1190,13 +1189,11 @@ class Fp2CompanionCard extends HTMLElement {
           if (this._liveKey === key) this._liveUnsub = unsub;
           else unsub();
         })
-        .catch(() => {
+        .catch((error) => {
           if (this._liveKey !== key) return;
-          /* Refused to a known admin, the subscription failed for another
-           * reason and is tried again later; without a user to go by, a
-           * refusal is taken as the admin check, as before. */
-          const admin = this._hass && this._hass.user && this._hass.user.is_admin === true;
-          if (admin) {
+          /* A denied user must not retry; transient failures are retried for
+           * shared readers as well as administrators. */
+          if (!error || error.code !== 'unauthorized') {
             this._liveFailed = true;
             if (this._liveRetry) clearTimeout(this._liveRetry);
             this._liveRetry = setTimeout(() => {
@@ -1205,7 +1202,7 @@ class Fp2CompanionCard extends HTMLElement {
               this._liveSync();
             }, LIVE_RETRY_MS);
           } else {
-            this._liveNotAdmin = true;
+            this._liveDenied = true;
           }
           this._liveStop();
           this._drawLive();
@@ -1218,7 +1215,7 @@ class Fp2CompanionCard extends HTMLElement {
     if (this._liveStale) clearTimeout(this._liveStale);
     this._liveStale = null;
     if (this._liveUnsub) {
-      try { this._liveUnsub(); } catch (e) { /* already closed */ }
+      try { Promise.resolve(this._liveUnsub()).catch(() => {}); } catch (e) { /* already closed */ }
     }
     this._liveUnsub = null;
     this._liveKey = null;
@@ -1229,6 +1226,11 @@ class Fp2CompanionCard extends HTMLElement {
   _onLive(key, msg) {
     if (key !== this._liveKey) return;
     if (!msg || typeof msg !== 'object') return;
+    if (msg.state === 'unauthorized') {
+      this._liveDenied = true;
+      this._liveStop();
+      return;
+    }
     this._liveMsg = msg;
     this._liveAt = Date.now();
     if (this._liveStale) clearTimeout(this._liveStale);
@@ -1252,7 +1254,7 @@ class Fp2CompanionCard extends HTMLElement {
     if (r && r.liveBar) {
       let text = '';
       let level = '';
-      if (this._liveNotAdmin) {
+      if (this._liveDenied) {
         text = t.not_admin;
         level = 'warn';
       } else if (this._liveFailed) {

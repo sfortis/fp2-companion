@@ -49,6 +49,7 @@ from .const import (
     CONF_CLEAR_APP_IDENTITIES,
     CONF_DEVICES,
     CONF_EXCLUDE,
+    CONF_LIVE_VIEWER_USER_IDS,
     CONF_TOKEN_CHECK_TIME,
     DEFAULT_BACKUPS_KEEP,
     DEFAULT_TOKEN_CHECK_TIME,
@@ -316,10 +317,29 @@ class Fp2CompanionOptionsFlow(OptionsFlow):
                 for key, value in self.config_entry.options.items()
                 if key != CONF_APP_IDENTITIES
             }
+        users = sorted(
+            (user for user in await self.hass.auth.async_get_users()
+             if user.is_active and not user.system_generated),
+            key=lambda user: ((user.name or "").casefold(), user.id),
+        )
+        # This list is part of the normal admin-only integration options form.
+        # Only the chosen stable IDs are stored; display names confer no access.
+        schema = OPTIONS_SCHEMA.extend({
+            vol.Optional(CONF_LIVE_VIEWER_USER_IDS, default=[]): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=user.id, label=user.name or user.id)
+                        for user in users
+                    ],
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        })
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                OPTIONS_SCHEMA, suggested
+                schema, suggested
             ),
             errors=errors,
         )

@@ -31,9 +31,9 @@ the cloud.
 - Home Assistant 2025.2 or later, with the FP2 paired through **HomeKit
   Device** (the `homekit_controller` integration).
 - An **Aqara account** that owns the FP2s, and its password.
-- An **admin** Home Assistant user for the zone editor, backup restores and
-  the live view. Any user can read the card and change the settings that are
-  entities.
+- An **admin** Home Assistant user for the zone editor and backup access.
+  The live view also allows users explicitly selected in the integration options.
+  Any user can read the card and change the settings that are entities.
 
 ## Supported Devices
 
@@ -117,6 +117,14 @@ The integration's **Configure** button opens these options:
 | Token refresh schedule | 04:10 | The Aqara token is checked every day at this time and refreshed if it expires within 3 days. |
 | Custom Aqara app credentials | none | Extra `app_id:app_key` pairs. Saved pairs are not shown; leave the field empty to keep them. |
 | Delete saved credentials | off | Removes all saved app credentials. |
+| Live view: allowed users | none | Selected Home Assistant users may read live positions without administrator rights. Zone editing and backup access stay admin-only. |
+
+To share the live map with a tablet or another household user, open
+**Settings > Devices & services > Aqara FP2 Companion > Configure**, select
+the users under **Live view: allowed users**, and save. Reload their cards
+after granting access. Removing a user revokes the permission; an empty
+list keeps the default of administrators only. Permissions use user IDs,
+so renaming a user does not grant another account access.
 
 To sign in again or with another account, choose **Reconfigure** from the
 integration's menu.
@@ -246,7 +254,7 @@ folder only where HACS put it; a copy made by hand into
 | The cloud status is `refused` with the code `ai_mode_on` | AI person detection is on, and the FP2 sets its own sensitivity while it is on. Turn it off first. |
 | The cloud status is `write_not_applied` after a sensitivity change | AI person detection was turned on in the Aqara app since the last read, and the FP2 ignored the write. Press Refresh, then turn it off. |
 | The cloud status is `not_on_account` | The FP2 is on another Aqara account, or the country chosen in the integration is not the one in the Aqara app. Check both with **Reconfigure**, or exclude the FP2 in the options. |
-| The card says "Live view needs an admin user" | The live view, the zone editor and restores need an admin Home Assistant user. |
+| The card says "Live view is not shared with this user" | An administrator can select the user under **Configure > Live view: allowed users**. Reload the card after sharing. Zone editing and backup access remain admin-only. |
 | The card shows no live dots after an update | The browser runs the old card from its cache. Reload the page without the cache, or clear the cache of the Home Assistant app. |
 | A new FP2 does not appear | It appears within a few seconds once HomeKit Device has paired it. If it is not paired over HomeKit, add its serial in the options. |
 
@@ -273,8 +281,11 @@ are left out of it.
 - The session lives in `.storage/fp2_companion/session.json` in Home
   Assistant's configuration folder, with mode 0600 in a folder with mode
   0700. Nothing in the integration logs a token, a user id or the app key.
-- The card's commands and the live view require an admin Home Assistant
-  user.
+- Zone editing and backup access require an administrator. The live view
+  allows administrators and explicitly selected active users. Permissions
+  are rechecked before every position event and lease renewal; revocation
+  releases the subscription without exposing another position. Selected
+  user IDs are redacted from diagnostics.
 - The integration writes only a fixed list of settings and values, and
   refuses anything else before it reaches the network.
 - Zone backups are in `.storage/fp2_companion/backups/<device id>/`.

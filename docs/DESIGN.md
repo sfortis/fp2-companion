@@ -182,10 +182,14 @@ not depend on the cloud.
     settings, removes the old MQTT devices, and clears the retained topics
     on the broker, retrying at a later start until the broker answers
     (`migrate.py`). The card's commands and the live view are websocket
-    commands that require an admin user (`websocket_api.py`), which closes
-    the gap that any user could publish a command; the live subscription is
-    the card's lease. A backup preview is the answer to its command, not an
-    entity.
+    commands (`websocket_api.py`). Zone and backup commands require an admin
+    user, closing the gap that any user could publish a command. The live
+    subscription is the card's lease and defaults to administrators only;
+    the options may additionally allow selected active user IDs to read it.
+    Display names confer no permission. Each position event and lease
+    renewal rechecks access and releases a revoked subscription. The card
+    defers this decision to the backend instead of requiring a global admin
+    role. A backup preview is the answer to its command, not an entity.
 28. Signing in is the config flow's since 2026-11-06 (owner's decision,
     replacing decisions 15 and 16 for the card). The form asks for the
     account, the password and the country, signs in before the entry is

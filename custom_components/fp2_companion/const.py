@@ -49,3 +49,6 @@ APPDAEMON_APP_DIRS = ("appdaemon/apps/fp2-companion", "appdaemon/apps/fp2_compan
 ISSUE_APPDAEMON_APP = "appdaemon_app_installed"
 # A dashboard resource still loads a separate copy of the card (decision 29).
 ISSUE_SEPARATE_CARD = "separate_card_installed"
+
+# Optional, read-only access to the FP2 position stream for selected HA users.
+CONF_LIVE_VIEWER_USER_IDS = "live_viewer_user_ids"
